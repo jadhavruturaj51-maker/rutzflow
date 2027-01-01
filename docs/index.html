@@ -1,0 +1,147 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RutzFlow — Order Blocks Scanner</title>
+<style>
+*{box-sizing:border-box;margin:0;font-family:Inter,system-ui,Arial,sans-serif}
+body{background:#050a14;color:#e6eefc;min-height:100vh}
+header{display:flex;justify-content:space-between;align-items:center;padding:16px 26px;border-bottom:1px solid #14263f;flex-wrap:wrap;gap:8px}
+.logo{font-size:28px;font-weight:800;background:linear-gradient(90deg,#22d3ee,#34d399);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{color:#8aa3c2;font-size:13px;margin-top:2px}
+.badge{border:1px solid #155e4b;color:#34d399;padding:5px 12px;border-radius:999px;font-size:12px;font-weight:700}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;padding:16px 26px 0}
+.kpi{background:#0a1424;border:1px solid #14263f;border-radius:16px;padding:13px 15px}
+.kpi b{font-size:23px}.kpi span{display:block;color:#8aa3c2;font-size:11px;text-transform:uppercase;letter-spacing:.07em}
+.wrap{padding:14px 26px 0}
+.card{background:#0a1424;border:1px solid #14263f;border-radius:16px;padding:16px}
+.card h2{font-size:15px;letter-spacing:.08em;text-transform:uppercase;color:#9db8d9;margin-bottom:12px}
+#flow{width:100%;height:140px;display:block}
+.scanner{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px 26px 0}
+@media(max-width:900px){.scanner{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,1fr)}}
+.obrow{padding:12px;border:1px solid #14263f;border-radius:12px;margin-bottom:10px;cursor:pointer;background:#081120}
+.obrow:hover,.obrow.sel{border-color:#22d3ee}
+.obtop{display:flex;justify-content:space-between;align-items:center}
+.sym{font-size:18px;font-weight:800}.score{font-weight:800}
+.bar{height:8px;background:#14263f;border-radius:99px;margin:8px 0;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:99px}
+.meta{color:#8aa3c2;font-size:12.5px;line-height:1.55}
+.up{color:#34d399}.down{color:#f87171}
+#chart{width:100%;height:340px;display:block}
+footer{padding:18px 26px 30px;color:#8aa3c2;font-size:12.5px;line-height:1.6}
+.empty{color:#8aa3c2;padding:14px 0}
+</style></head><body>
+<header><div><div class="logo">RutzFlow</div>
+<div class="sub">Order Blocks Scanner &middot; Top 3 Bullish + Top 3 Bearish &middot; NSE F&amp;O</div></div>
+<div class="badge" id="updated">Loading&hellip;</div></header>
+
+<div class="kpis">
+<div class="kpi"><span>Stocks Scanned</span><b id="kScan">–</b></div>
+<div class="kpi"><span>Bullish Setups Found</span><b class="up" id="kBull">–</b></div>
+<div class="kpi"><span>Bearish Setups Found</span><b class="down" id="kBear">–</b></div>
+<div class="kpi"><span>Last Candle (IST)</span><b id="kCandle" style="font-size:17px">–</b></div>
+</div>
+
+<div class="wrap"><div class="card"><h2>Money Flow</h2><canvas id="flow"></canvas></div></div>
+
+<div class="scanner">
+<div class="card"><h2 class="up">&#128994; Bullish Order Blocks — Top 3</h2><div id="bullList"></div></div>
+<div class="card"><h2 class="down">&#128308; Bearish Order Blocks — Top 3</h2><div id="bearList"></div></div>
+</div>
+
+<div class="wrap"><div class="card"><h2 id="chartTitle">Chart — tap a stock</h2><canvas id="chart"></canvas></div></div>
+
+<footer id="foot">Delayed Yahoo 5-minute data, refreshed during market hours. Educational only — not investment advice. Order blocks are zones, not guarantees; check the chart yourself and trade at your own risk.</footer>
+
+<script>
+let DATA=null, SEL=null;
+const fmt=n=>Number(n).toLocaleString('en-IN',{maximumFractionDigits:2});
+function row(r,side){
+  const col=side==='bullish'?'#34d399':'#f87171';
+  return `<div class="obrow" onclick="selectStock('${r.symbol}','${side}')" id="row-${r.symbol}">
+   <div class="obtop"><span class="sym">${r.symbol}</span>
+   <span class="score" style="color:${col}">Setup Score ${r.score}/100</span></div>
+   <div class="bar"><i style="width:${r.score}%;background:${col}"></i></div>
+   <div class="meta">Zone <b style="color:#e6eefc">${fmt(r.zone_low)} – ${fmt(r.zone_high)}</b>
+   &middot; Price <b style="color:#e6eefc">${fmt(r.price)}</b>
+   &middot; Distance ${r.dist_pct}%<br>Status <b style="color:${col}">${r.status}</b>
+   &middot; Formed ${r.formed} IST</div></div>`;
+}
+function selectStock(sym,side){
+  const r=(side==='bullish'?DATA.bullish:DATA.bearish).find(x=>x.symbol===sym);
+  if(!r)return; SEL=r;
+  document.querySelectorAll('.obrow').forEach(e=>e.classList.remove('sel'));
+  const el=document.getElementById('row-'+sym); if(el)el.classList.add('sel');
+  drawChart(r);
+}
+function drawChart(r){
+  document.getElementById('chartTitle').textContent=
+    `Chart — ${r.symbol} (${r.side} order block ${fmt(r.zone_low)} – ${fmt(r.zone_high)})`;
+  const cv=document.getElementById('chart'),dpr=devicePixelRatio||1;
+  cv.width=cv.clientWidth*dpr; cv.height=340*dpr;
+  const x=cv.getContext('2d'); x.scale(dpr,dpr);
+  const W=cv.clientWidth,H=340,cs=r.candles;
+  let hi=Math.max(...cs.map(c=>c.h),r.zone_high),lo=Math.min(...cs.map(c=>c.l),r.zone_low);
+  const pad=(hi-lo)*0.08; hi+=pad; lo-=pad;
+  const Y=v=>H-24-(v-lo)/(hi-lo)*(H-48);
+  const col=r.side==='bullish'?'52,211,153':'248,113,113';
+  x.fillStyle=`rgba(${col},0.20)`;
+  x.fillRect(0,Y(r.zone_high),W,Y(r.zone_low)-Y(r.zone_high));
+  x.strokeStyle=`rgba(${col},0.9)`;x.setLineDash([5,4]);
+  [r.zone_high,r.zone_low].forEach(v=>{x.beginPath();x.moveTo(0,Y(v));x.lineTo(W,Y(v));x.stroke();});
+  x.setLineDash([]);
+  x.fillStyle=`rgb(${col})`;x.font='bold 12px Arial';
+  x.fillText('ORDER BLOCK '+fmt(r.zone_low)+' – '+fmt(r.zone_high),10,Y(r.zone_high)-6);
+  const bw=W/cs.length;
+  cs.forEach((c,i)=>{
+    const cx=i*bw+bw/2,up=c.c>=c.o;
+    x.strokeStyle=up?'#34d399':'#f87171';x.fillStyle=x.strokeStyle;
+    x.beginPath();x.moveTo(cx,Y(c.h));x.lineTo(cx,Y(c.l));x.stroke();
+    const t=Y(Math.max(c.o,c.c)),b=Y(Math.min(c.o,c.c));
+    x.fillRect(cx-bw*0.32,t,bw*0.64,Math.max(1.5,b-t));
+  });
+  x.strokeStyle='#22d3ee';x.setLineDash([3,3]);
+  x.beginPath();x.moveTo(0,Y(r.price));x.lineTo(W,Y(r.price));x.stroke();x.setLineDash([]);
+  x.fillStyle='#22d3ee';x.fillText('Price '+fmt(r.price),W-110,Y(r.price)-6);
+  x.fillStyle='#8aa3c2';x.font='11px Arial';
+  x.fillText(cs[0].t,8,H-8);x.fillText(cs[cs.length-1].t,W-95,H-8);
+}
+function drawFlow(t){
+  const cv=document.getElementById('flow'),dpr=devicePixelRatio||1;
+  if(cv.width!==cv.clientWidth*dpr){cv.width=cv.clientWidth*dpr;cv.height=140*dpr;}
+  const x=cv.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);
+  const W=cv.clientWidth,H=140;x.clearRect(0,0,W,H);
+  if(!DATA)return;
+  const items=[...DATA.bullish.map(r=>({...r,c:'#34d399'})),
+               ...DATA.bearish.map(r=>({...r,c:'#f87171'}))];
+  x.fillStyle='#9db8d9';x.font='bold 12px Arial';x.fillText('F&O UNIVERSE',8,H/2);
+  items.forEach((r,i)=>{
+    const y=18+i*(H-30)/Math.max(1,items.length-1||1);
+    x.strokeStyle=r.c;x.lineWidth=1+r.score/40;x.globalAlpha=.85;
+    x.setLineDash([7,6]);x.lineDashOffset=-t/28;
+    x.beginPath();x.moveTo(105,H/2);
+    x.bezierCurveTo(W*0.45,H/2,W*0.55,y,W-150,y);x.stroke();
+    x.setLineDash([]);x.globalAlpha=1;x.fillStyle=r.c;
+    x.beginPath();x.arc(W-145,y,4,0,7);x.fill();
+    x.fillStyle='#e6eefc';x.font='bold 12px Arial';
+    x.fillText(r.symbol+'  '+r.score,W-135,y+4);
+  });
+  requestAnimationFrame(drawFlow);
+}
+fetch('data.json?t='+Date.now()).then(r=>r.json()).then(d=>{
+  DATA=d;
+  document.getElementById('updated').textContent='Updated '+d.updated_ist+' · delayed data';
+  document.getElementById('kScan').textContent=d.scanned+' / '+d.universe;
+  document.getElementById('kBull').textContent=d.bullish_found;
+  document.getElementById('kBear').textContent=d.bearish_found;
+  document.getElementById('kCandle').textContent=d.last_candle;
+  document.getElementById('bullList').innerHTML=
+    d.bullish.length?d.bullish.map(r=>row(r,'bullish')).join(''):
+    '<div class="empty">No bullish setup qualifies right now.</div>';
+  document.getElementById('bearList').innerHTML=
+    d.bearish.length?d.bearish.map(r=>row(r,'bearish')).join(''):
+    '<div class="empty">No bearish setup qualifies right now.</div>';
+  const first=d.bullish[0]||d.bearish[0];
+  if(first)selectStock(first.symbol,first.side);
+  requestAnimationFrame(drawFlow);
+}).catch(()=>{document.getElementById('updated').textContent='Data loading failed — refresh';});
+addEventListener('resize',()=>{if(SEL)drawChart(SEL);});
+</script></body></html>

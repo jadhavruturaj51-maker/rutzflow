@@ -1,0 +1,41 @@
+name: RutzFlow order-block scan
+
+# Every 15 minutes during NSE market hours, Mon-Fri.
+# 09:15 IST = 03:45 UTC, 15:30 IST = 10:00 UTC.
+on:
+  schedule:
+    - cron: "45 3 * * 1-5"
+    - cron: "*/15 4-9 * * 1-5"
+    - cron: "0 10 * * 1-5"
+  workflow_dispatch: {}
+
+concurrency:
+  group: rutzflow-scan
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install yfinance pandas numpy requests
+      - name: Run order-block scanner
+        run: python scanner.py
+      - name: Commit data
+        run: |
+          git config user.name "rutzflow-bot"
+          git config user.email "actions@github.com"
+          git add docs/data.json
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "scan: $(date -u +%F\ %H:%M)"
+            git push
+          fi
